@@ -1,0 +1,6 @@
+*.[pP][dD][fF]
+.venv
+venv
+__pycache__
+*.py[cod]
+.pdf-split-*
