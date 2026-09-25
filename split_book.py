@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import sys
 from collections.abc import Iterable, Iterator, Sequence
@@ -49,38 +48,15 @@ class Part:
         return self.stop - self.start
 
 
-def find_source(location: Path) -> Path:
+def resolve_source(location: Path) -> Path:
     location = location.resolve()
-    if location.is_file():
-        if location.suffix.lower() != ".pdf":
-            raise SplitError(f"Not a PDF: {location}")
-        return location
-    if not location.is_dir():
-        raise SplitError(f"Folder or PDF does not exist: {location}")
-
-    def walk_error(error: OSError) -> None:
-        raise error
-
-    matches = []
-    for directory, folders, files in os.walk(location, onerror=walk_error):
-        folders[:] = [
-            name for name in folders
-            if not name.startswith(".")
-            and name.casefold() not in {"venv", "__pycache__", "chapters"}
-        ]
-        for name in files:
-            if name.lower().endswith(".pdf"):
-                matches.append(Path(directory, name))
-
-    if not matches:
-        raise SplitError(f"No PDF was found under {location}")
-    if len(matches) > 1:
-        choices = "\n".join(f"  {path}" for path in sorted(matches))
-        raise SplitError(
-            "More than one PDF was found. Pass a specific book folder "
-            f"or PDF path:\n{choices}"
-        )
-    return matches[0]
+    if location.is_dir():
+        raise SplitError(f"Expected a PDF file, not a folder: {location}")
+    if not location.is_file():
+        raise SplitError(f"PDF file does not exist: {location}")
+    if location.suffix.lower() != ".pdf":
+        raise SplitError(f"Not a PDF: {location}")
+    return location
 
 
 def outline_entries(
@@ -246,13 +222,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "source",
-        nargs="?",
         type=Path,
-        default=Path.cwd(),
-        help=(
-            "PDF path (any filename), or folder to search recursively for a PDF "
-            "(default: current folder; generated chapters folders are skipped)"
-        ),
+        help="path to the PDF file to split (required; any filename)",
     )
     parser.add_argument(
         "--output",
@@ -260,12 +231,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="new output folder (default: chapters beside the source PDF)",
     )
     parser.add_argument(
-        "--dry-run", action="store_true", help="show the split plan without writing files"
+        "--dry-run",
+        action="store_true",
+        help="preview filenames and page ranges without creating files",
     )
     args = parser.parse_args(argv)
 
     try:
-        source = find_source(args.source)
+        source = resolve_source(args.source)
         output = (args.output or source.parent / "chapters").resolve()
         with source.open("rb") as stream:
             reader = PdfReader(stream)

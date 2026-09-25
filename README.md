@@ -28,7 +28,8 @@ python -m venv .venv
 ```
 
 **The PDF can have any filename; no renaming is needed.**
-Keep quotes around paths with spaces.
+The file path is required; folders and omitted paths are rejected. You can use
+a relative or absolute path. Keep quotes around paths with spaces.
 
 The results appear in a new `chapters` folder beside your PDF. Your original
 file is not changed.
@@ -44,11 +45,16 @@ Use `python` explicitly rather than relying on a Windows `.py` file association.
 
 ## Optional usage
 
-Preview the split without creating files:
+Use `--dry-run` to preview the split:
 
 ```powershell
 .\.venv\Scripts\python.exe .\split_book.py "D:\Books\My Book.pdf" --dry-run
 ```
+
+It reads the PDF's chapter bookmarks and displays each planned filename, source
+PDF page range, and page count. It does **not** create any output files or
+folders, and it does not modify the original PDF. Omit `--dry-run` to perform
+the actual split.
 
 Choose another output folder (useful when splitting multiple PDFs in the same
 folder or running the script again):
@@ -58,25 +64,6 @@ folder or running the script again):
 ```
 
 Existing output folders are never overwritten or merged.
-
-### Automatic folder search
-
-You can also pass a folder, or omit the argument to search the current folder.
-The script searches subfolders for PDF files with any name, including `.PDF`
-extensions:
-
-```powershell
-# Search a particular folder for a PDF.
-.\.venv\Scripts\python.exe .\split_book.py "D:\Books\Example Book"
-
-# Search the current folder and its subfolders.
-.\.venv\Scripts\python.exe .\split_book.py
-```
-
-Generated `chapters` folders, hidden folders, Python virtual environments, and
-Python cache folders are skipped. If no PDF or more than one PDF is found, the
-script stops rather than guessing. Pass a specific PDF path when a folder
-contains multiple books or PDFs in custom output folders.
 
 ## Splitting rules
 

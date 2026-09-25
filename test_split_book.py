@@ -15,10 +15,10 @@ from split_book import (
     SplitError,
     back_matter_label,
     build_plan,
-    find_source,
     main,
     outline_entries,
     read_sections,
+    resolve_source,
     write_parts,
 )
 
@@ -195,42 +195,38 @@ class FileTests(unittest.TestCase):
         self.source = self.book / "Example Book.PDF"
         make_book(self.source)
 
-    def test_discovery_accepts_any_pdf_name_and_rejects_ambiguity(self):
-        self.assertEqual(find_source(self.root), self.source)
-        self.assertEqual(find_source(self.book), self.source)
-        self.assertEqual(find_source(self.source), self.source)
-        ignored = self.root / ".venv"
-        ignored.mkdir()
-        (ignored / "hidden.pdf").touch()
-        self.assertEqual(find_source(self.root), self.source)
+    def test_resolve_source_accepts_any_pdf_name(self):
+        self.assertEqual(resolve_source(self.source), self.source)
         (self.book / "Second Book.pdf").touch()
-        with self.assertRaisesRegex(SplitError, "More than one"):
-            find_source(self.root)
+        self.assertEqual(resolve_source(self.source), self.source)
 
-    def test_discovery_skips_generated_chapters(self):
-        output = self.book / "Chapters"
-        output.mkdir()
-        (output / "0. Chapter-0.pdf").touch()
-        (output / "1. Chapter-1.pdf").touch()
-        self.assertEqual(find_source(self.root), self.source)
+    def test_folders_are_rejected_without_searching(self):
+        pdf_folder = self.root / "Folder.pdf"
+        pdf_folder.mkdir()
+        for folder in [self.root, self.book, pdf_folder]:
+            with self.subTest(folder=folder):
+                with self.assertRaisesRegex(SplitError, "not a folder"):
+                    resolve_source(folder)
+        with redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(main([str(self.book)]), 1)
+        self.assertIn("Expected a PDF file, not a folder", stderr.getvalue())
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertFalse((self.book / "chapters").exists())
 
     def test_missing_source_and_non_pdf_are_rejected(self):
         empty = self.root / "empty"
         empty.mkdir()
-        with self.assertRaisesRegex(SplitError, "No PDF"):
-            find_source(empty)
         with self.assertRaisesRegex(SplitError, "does not exist"):
-            find_source(empty / "missing")
+            resolve_source(empty / "missing.pdf")
         text = empty / "notes.txt"
         text.touch()
         with self.assertRaisesRegex(SplitError, "Not a PDF"):
-            find_source(text)
+            resolve_source(text)
 
     def test_cli_accepts_pdf_with_spaces_and_uppercase_extension(self):
         source = self.source.rename(self.book / "My Book.PDF")
         original = source.read_bytes()
-        self.assertEqual(find_source(source), source)
-        self.assertEqual(find_source(self.book), source)
+        self.assertEqual(resolve_source(source), source)
         result = subprocess.run(
             [sys.executable, str(Path(__file__).with_name("split_book.py")), str(source)],
             capture_output=True,
@@ -243,9 +239,29 @@ class FileTests(unittest.TestCase):
         self.assertTrue((output / "1.3. Chapter-1.3.pdf").is_file())
         self.assertEqual(source.read_bytes(), original)
 
-    def test_cli_defaults_to_current_folder(self):
+    def test_cli_requires_pdf_path_even_for_dry_run(self):
+        for options in [[], ["--dry-run"]]:
+            with self.subTest(options=options):
+                result = subprocess.run(
+                    [sys.executable, str(Path(__file__).with_name("split_book.py")), *options],
+                    cwd=self.book,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("required: source", result.stderr)
+                self.assertEqual(result.stdout, "")
+        self.assertFalse((self.book / "chapters").exists())
+
+    def test_cli_accepts_relative_pdf_path_for_dry_run(self):
         result = subprocess.run(
-            [sys.executable, str(Path(__file__).with_name("split_book.py")), "--dry-run"],
+            [
+                sys.executable,
+                str(Path(__file__).with_name("split_book.py")),
+                self.source.name,
+                "--dry-run",
+            ],
             cwd=self.book,
             capture_output=True,
             text=True,
@@ -258,7 +274,7 @@ class FileTests(unittest.TestCase):
     def test_split_preserves_every_page_in_order_and_original_bytes(self):
         original = self.source.read_bytes()
         with redirect_stdout(io.StringIO()):
-            self.assertEqual(main([str(self.root)]), 0)
+            self.assertEqual(main([str(self.source)]), 0)
         output = self.book / "chapters"
         with self.source.open("rb") as stream:
             reader = PdfReader(stream)
@@ -288,10 +304,22 @@ class FileTests(unittest.TestCase):
         self.assertTrue((output / "4. Index.pdf").exists())
 
     def test_dry_run_does_not_create_output(self):
+        original = self.source.read_bytes()
         with redirect_stdout(io.StringIO()) as stdout:
-            self.assertEqual(main([str(self.root), "--dry-run"]), 0)
-        self.assertIn("0. Chapter-0.pdf", stdout.getvalue())
-        self.assertFalse((self.book / "chapters").exists())
+            self.assertEqual(main([str(self.source), "--dry-run"]), 0)
+        self.assertIn("0. Chapter-0.pdf: PDF pages 1-30 (30 pages)", stdout.getvalue())
+        self.assertIn("1.3. Chapter-1.3.pdf: PDF pages 81-86 (6 pages)", stdout.getvalue())
+        self.assertIn("Dry run only. No files were written.", stdout.getvalue())
+        self.assertEqual(list(self.book.iterdir()), [self.source])
+        self.assertEqual(self.source.read_bytes(), original)
+
+    def test_dry_run_does_not_create_custom_output_parents(self):
+        output = self.root / "new-folder" / "chapters"
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                main([str(self.source), "--dry-run", "--output", str(output)]), 0
+            )
+        self.assertFalse(output.parent.exists())
 
     def test_existing_output_is_not_overwritten(self):
         output = self.book / "chapters"
@@ -299,7 +327,7 @@ class FileTests(unittest.TestCase):
         sentinel = output / "keep.txt"
         sentinel.write_text("untouched")
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as stderr:
-            self.assertEqual(main([str(self.root)]), 1)
+            self.assertEqual(main([str(self.source)]), 1)
         self.assertIn("Nothing was overwritten", stderr.getvalue())
         self.assertEqual(list(output.iterdir()), [sentinel])
         self.assertEqual(sentinel.read_text(), "untouched")
